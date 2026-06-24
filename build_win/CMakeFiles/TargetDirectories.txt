@@ -1,4 +1,0 @@
-C:/Users/sgsal/OneDrive/Escritorio/Cibersegurida intento/build_win/CMakeFiles/incident-backend-cpp.dir
-C:/Users/sgsal/OneDrive/Escritorio/Cibersegurida intento/build_win/CMakeFiles/ALL_BUILD.dir
-C:/Users/sgsal/OneDrive/Escritorio/Cibersegurida intento/build_win/CMakeFiles/ZERO_CHECK.dir
-C:/Users/sgsal/OneDrive/Escritorio/Cibersegurida intento/build_win/tests/CMakeFiles/tests_incident_soc.dir

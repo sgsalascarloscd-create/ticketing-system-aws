@@ -1,5 +1,6 @@
 .env
 build/
+build_win/
 *.db
 # Block the local LSP/compiler cache
 .cache/
