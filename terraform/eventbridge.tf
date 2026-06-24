@@ -1,7 +1,7 @@
 # EventBridge Rule to match security events of interest
 resource "aws_cloudwatch_event_rule" "security_events" {
   name        = "${local.name_prefix}-security-events-rule"
-  description = "Capture high-risk security operations from S3, IAM, STS, EC2, and VPC"
+  description = "Capture high-risk security operations from S3, IAM, STS, EC2, VPC, and GuardDuty findings"
 
   # Pattern to match specific services
   event_pattern = jsonencode({
@@ -10,11 +10,13 @@ resource "aws_cloudwatch_event_rule" "security_events" {
       "aws.s3",
       "aws.ec2",
       "aws.sts",
-      "aws.vpc"
+      "aws.vpc",
+      "aws.guardduty"
     ]
     "detail-type" = [
       "AWS API Call via CloudTrail",
-      "AWS Console Sign-In via CloudTrail"
+      "AWS Console Sign-In via CloudTrail",
+      "GuardDuty Finding"
     ]
   })
 }

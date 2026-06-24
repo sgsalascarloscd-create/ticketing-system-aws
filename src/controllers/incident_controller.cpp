@@ -8,15 +8,33 @@ IncidentController::IncidentController(std::shared_ptr<Database> db)
     : service_(*db), db_(std::move(db)) {}
 
 nlohmann::json IncidentController::to_json(const Incident &inc) {
+  int pri = 1;
+  if (inc.severity == "CRITICAL") pri = 5;
+  else if (inc.severity == "HIGH") pri = 4;
+  else if (inc.severity == "MEDIUM") pri = 3;
+  else if (inc.severity == "LOW") pri = 2;
+
   return {{"id", inc.id},
+          {"title", inc.title},
           {"description", inc.description},
-          {"actor", inc.actor},
-          {"threat", inc.threat},
-          {"responsible", inc.responsible},
+          {"severity", inc.severity},
           {"status", inc.status},
-          {"priority", inc.priority},
-          {"created_at", inc.created_at},
-          {"updated_at", inc.updated_at}};
+          {"risk_score", inc.risk_score},
+          {"aws_service", inc.aws_service},
+          {"aws_user", inc.aws_user},
+          {"source_ip", inc.source_ip},
+          {"first_seen", inc.first_seen},
+          {"last_seen", inc.last_seen},
+          {"mitre_attack", inc.mitre_attack},
+          {"ticket_id", inc.ticket_id},
+          
+          // Backwards compatibility aliases
+          {"actor", inc.source_ip},
+          {"threat", inc.title},
+          {"responsible", inc.aws_user},
+          {"priority", pri},
+          {"created_at", inc.first_seen},
+          {"updated_at", inc.last_seen}};
 }
 
 drogon::HttpResponsePtr

@@ -1,0 +1,10 @@
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\tests\test_correlation.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\test_correlation.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\incident_controller.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\incident_controller.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\soc_controller.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\soc_controller.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\soc_ws_controller.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\soc_ws_controller.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\swagger_controller.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\swagger_controller.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\correlation_engine.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\correlation_engine.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\detection_engine.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\detection_engine.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\incident_service.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\incident_service.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\security_service.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\security_service.obj
+C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\soc_service.cpp;C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\tests\tests_incident_soc.dir\Debug\soc_service.obj

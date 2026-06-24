@@ -1,5 +1,6 @@
 {
   "name": "incident-backend-cpp",
   "version-string": "0.1.0",
-  "dependencies":["drogon", "spdlog", "nlohmann-json", "sqlite-orm", "catch2", "icu"]
+  "builtin-baseline": "759f4cca281639f2a0541741c80372012c92477e",
+  "dependencies":["drogon", "spdlog", "nlohmann-json", "sqlite-orm", "catch2"]
 }

@@ -2,6 +2,7 @@
 #include "controllers/incident_controller.h"
 #include "controllers/swagger_controller.h"
 #include "controllers/soc_controller.h"
+#include "controllers/soc_ws_controller.h"
 #include "services/security_service.h"
 #include "database.h"
 #include "seed.h"
@@ -30,7 +31,11 @@ int main(int argc, char *argv[]) {
         // 1. CORS Preflight
         if (req->method() == drogon::Options) {
           auto resp = drogon::HttpResponse::newHttpResponse();
-          resp->addHeader("Access-Control-Allow-Origin", "*");
+          std::string allowed_origin = "*";
+          if (const char *env_origin = std::getenv("ALLOWED_ORIGIN")) {
+            allowed_origin = env_origin;
+          }
+          resp->addHeader("Access-Control-Allow-Origin", allowed_origin);
           resp->addHeader("Access-Control-Allow-Methods",
                           "GET, POST, PUT, DELETE, OPTIONS");
           resp->addHeader("Access-Control-Allow-Headers",
@@ -52,12 +57,16 @@ int main(int argc, char *argv[]) {
             token = auth.substr(7);
           }
           std::string user;
+          std::string allowed_origin = "*";
+          if (const char *env_origin = std::getenv("ALLOWED_ORIGIN")) {
+            allowed_origin = env_origin;
+          }
           if (token.empty() || !SecurityService::verify_jwt(token, user)) {
             auto resp = drogon::HttpResponse::newHttpResponse();
             resp->setStatusCode(drogon::k401Unauthorized);
             resp->setBody("{\"error\":\"Unauthorized. Valid JWT token is required.\"}");
             resp->setContentTypeCode(drogon::CT_APPLICATION_JSON);
-            resp->addHeader("Access-Control-Allow-Origin", "*");
+            resp->addHeader("Access-Control-Allow-Origin", allowed_origin);
             stop(resp);
             return;
           }
@@ -187,7 +196,11 @@ int main(int argc, char *argv[]) {
       .registerPostHandlingAdvice([](const drogon::HttpRequestPtr &req,
                                      const drogon::HttpResponsePtr &resp) {
         if (req->path().rfind("/api/v1/", 0) == 0) {
-          resp->addHeader("Access-Control-Allow-Origin", "*");
+          std::string allowed_origin = "*";
+          if (const char *env_origin = std::getenv("ALLOWED_ORIGIN")) {
+            allowed_origin = env_origin;
+          }
+          resp->addHeader("Access-Control-Allow-Origin", allowed_origin);
           resp->addHeader("Access-Control-Allow-Credentials", "false");
           resp->addHeader("X-Custom-Incident-Header", "Processed-Successfully");
         }

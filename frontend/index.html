@@ -263,7 +263,7 @@
     /* ── METRICS HEADER ── */
     .metrics-bar {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       border-bottom: 1px solid var(--border2);
       background: var(--s2);
     }
@@ -293,6 +293,7 @@
     .metric-card.m-crit::before { background: var(--red); }
     .metric-card.m-high::before { background: var(--amber); }
     .metric-card.m-events::before { background: var(--cyan); }
+    .metric-card.m-risk::before { background: var(--red); }
 
     .metric-title {
       font-size: 9px;
@@ -945,10 +946,22 @@
       0%, 100% { background-color: transparent; }
       50% { background-color: rgba(255, 34, 85, 0.15); }
     }
+
+    @keyframes toast-in {
+      from { transform: translateX(120%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+
+    @keyframes toast-out {
+      from { transform: translateX(0); opacity: 1; }
+      to { transform: translateX(120%); opacity: 0; }
+    }
   </style>
 </head>
 
 <body>
+
+  <div id="toast-container" style="position: fixed; top: 20px; right: 20px; z-index: 11000; display: flex; flex-direction: column; gap: 10px;"></div>
 
   <div class="shell">
 
@@ -999,6 +1012,10 @@
         <span class="metric-title">Eventos AWS Procesados</span>
         <span class="metric-value" id="count-events">0</span>
       </div>
+      <div class="metric-card m-risk">
+        <span class="metric-title">Riesgo Acumulado</span>
+        <span class="metric-value" id="count-risk-accumulated" style="color: var(--red); text-shadow: 0 0 10px rgba(255, 34, 85, 0.4);">0</span>
+      </div>
     </div>
 
     <!-- TAB 1: INCIDENT BOARD -->
@@ -1009,22 +1026,57 @@
           <table>
             <thead>
               <tr>
-                <th style="width: 70px;">ID</th>
+                <th style="width: 110px;">Ticket ID</th>
                 <th>Amenaza / Regla</th>
-                <th>Actor</th>
-                <th style="width: 110px;">Severidad</th>
-                <th style="width: 100px;">Estado</th>
-                <th style="width: 150px;">Detectado</th>
+                <th>Actor (IP)</th>
+                <th>Usuario IAM</th>
+                <th>Servicio AWS</th>
+                <th>MITRE</th>
+                <th style="width: 90px;">Severidad</th>
+                <th style="width: 80px;">Riesgo</th>
+                <th style="width: 95px;">Estado</th>
+                <th style="width: 120px;">Detectado</th>
               </tr>
             </thead>
             <tbody id="incidents-table-body">
               <tr>
-                <td colspan="6" style="text-align: center; color: var(--hint); padding: 50px;">
+                <td colspan="10" style="text-align: center; color: var(--hint); padding: 50px;">
                   No hay incidentes reportados.
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+        
+        <!-- SOC PANEL DASHBOARD ANALYTICS WIDGETS -->
+        <div class="section-title" style="margin-top: 25px;">Estadísticas del Dashboard SOC (Análisis Real-Time)</div>
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-top: 10px;">
+          <!-- Widget 1: Eventos por severidad -->
+          <div class="sidebar-block" style="background: var(--s2); border: 1px solid var(--border); border-radius: 4px;">
+            <div class="sidebar-block-title">Incidentes por Severidad</div>
+            <div style="display: flex; flex-direction: column; gap: 8px;" id="stats-severity-list">
+              <div class="detail-row"><span>CRÍTICA:</span><span id="stat-crit-val" style="color:var(--red); font-weight:bold;">0</span></div>
+              <div class="detail-row"><span>ALTA:</span><span id="stat-high-val" style="color:var(--amber); font-weight:bold;">0</span></div>
+              <div class="detail-row"><span>MEDIA:</span><span id="stat-med-val" style="color:var(--cyan); font-weight:bold;">0</span></div>
+              <div class="detail-row"><span>BAJA / INFO:</span><span id="stat-low-val" style="color:var(--muted); font-weight:bold;">0</span></div>
+            </div>
+          </div>
+          
+          <!-- Widget 2: Top IPs / Usuarios -->
+          <div class="sidebar-block" style="background: var(--s2); border: 1px solid var(--border); border-radius: 4px;">
+            <div class="sidebar-block-title">Top 3 Orígenes (IP / Usuario)</div>
+            <div style="display: flex; flex-direction: column; gap: 8px;" id="stats-top-sources">
+              <span style="color: var(--hint); font-size:11px;">Esperando datos de incidentes...</span>
+            </div>
+          </div>
+
+          <!-- Widget 3: Eventos por Servicio AWS -->
+          <div class="sidebar-block" style="background: var(--s2); border: 1px solid var(--border); border-radius: 4px;">
+            <div class="sidebar-block-title">Incidentes por Servicio AWS</div>
+            <div style="display: flex; flex-direction: column; gap: 8px;" id="stats-services-list">
+              <span style="color: var(--hint); font-size:11px;">Esperando datos de incidentes...</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1308,6 +1360,21 @@
       }
     }
 
+    async function fetchEventsCount() {
+      if (!serverOnline) return;
+      try {
+        const headers = {};
+        if (jwtToken) {
+          headers['Authorization'] = 'Bearer ' + jwtToken;
+        }
+        const r = await fetch(API_BASE + '/api/v1/aws/events', { headers });
+        if (r.ok) {
+          const events = await r.json();
+          document.getElementById('count-events').textContent = events.length;
+        }
+      } catch (err) {}
+    }
+
     async function fetchIncidents() {
       if (!serverOnline) return;
       try {
@@ -1315,32 +1382,103 @@
         if (!r.ok) return;
         const data = await r.json();
 
+        // Aggregate statistics from fetched incidents data
+        let countCrit = 0;
+        let countHigh = 0;
+        let countMed = 0;
+        let countLowInfo = 0;
+        let totalRisk = 0;
+        
+        let ipCounts = {};
+        let userCounts = {};
+        let serviceCounts = {};
+        
+        data.forEach(inc => {
+          const sev = (inc.severity || 'LOW').toUpperCase();
+          if (sev === 'CRITICAL') countCrit++;
+          else if (sev === 'HIGH') countHigh++;
+          else if (sev === 'MEDIUM') countMed++;
+          else countLowInfo++;
+          
+          totalRisk += (inc.risk_score || 0);
+          
+          const ip = inc.source_ip || inc.actor || 'Unknown';
+          ipCounts[ip] = (ipCounts[ip] || 0) + 1;
+          
+          const usr = inc.aws_user || inc.responsible || 'Unknown';
+          userCounts[usr] = (userCounts[usr] || 0) + 1;
+          
+          const srv = inc.aws_service || 'AWS';
+          serviceCounts[srv] = (serviceCounts[srv] || 0) + 1;
+        });
+
         // Populate metrics based on response
         document.getElementById('count-incidents').textContent = data.length;
-        document.getElementById('count-critical').textContent = data.filter(i => i.priority === 5).length;
-        document.getElementById('count-high').textContent = data.filter(i => i.priority === 4).length;
+        document.getElementById('count-critical').textContent = countCrit;
+        document.getElementById('count-high').textContent = countHigh;
+        document.getElementById('count-risk-accumulated').textContent = totalRisk;
+
+        // Update analytics widgets
+        document.getElementById('stat-crit-val').textContent = countCrit;
+        document.getElementById('stat-high-val').textContent = countHigh;
+        document.getElementById('stat-med-val').textContent = countMed;
+        document.getElementById('stat-low-val').textContent = countLowInfo;
+        
+        // Update top sources (IP / User)
+        let sortedIps = Object.keys(ipCounts).sort((a,b) => ipCounts[b] - ipCounts[a]).slice(0, 3);
+        const topSourcesEl = document.getElementById('stats-top-sources');
+        if (sortedIps.length === 0) {
+          topSourcesEl.innerHTML = `<span style="color: var(--hint); font-size:11px;">Sin datos.</span>`;
+        } else {
+          topSourcesEl.innerHTML = sortedIps.map(ip => `
+            <div class="detail-row">
+              <span style="color:var(--cyan);">${escapeHtml(ip)}</span>
+              <span style="font-weight:bold;">${ipCounts[ip]} incs</span>
+            </div>
+          `).join('');
+        }
+        
+        // Update AWS services
+        let sortedServices = Object.keys(serviceCounts).sort((a,b) => serviceCounts[b] - serviceCounts[a]).slice(0, 3);
+        const servicesEl = document.getElementById('stats-services-list');
+        if (sortedServices.length === 0) {
+          servicesEl.innerHTML = `<span style="color: var(--hint); font-size:11px;">Sin datos.</span>`;
+        } else {
+          servicesEl.innerHTML = sortedServices.map(srv => `
+            <div class="detail-row">
+              <span>${escapeHtml(srv)}</span>
+              <span style="color:var(--green); font-weight:bold;">${serviceCounts[srv]} incs</span>
+            </div>
+          `).join('');
+        }
 
         const tbody = document.getElementById('incidents-table-body');
         if (data.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--hint); padding: 50px;">No hay incidentes reportados.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="10" style="text-align: center; color: var(--hint); padding: 50px;">No hay incidentes reportados.</td></tr>`;
           return;
         }
 
         tbody.innerHTML = data.map(inc => {
-          const dateStr = inc.created_at ? new Date(inc.created_at * 1000).toLocaleString() : '—';
-          const sevClass = inc.priority === 5 ? 'sev-critical' : (inc.priority === 4 ? 'sev-high' : (inc.priority === 3 ? 'sev-medium' : 'sev-low'));
-          const sevLabel = inc.priority === 5 ? 'Crítica' : (inc.priority === 4 ? 'Alta' : (inc.priority === 3 ? 'Media' : 'Baja'));
-          const statusClass = inc.status === 'open' ? 'status-open' : (inc.status === 'in_progress' ? 'status-in-progress' : 'status-resolved');
+          const dateStr = inc.first_seen ? new Date(inc.first_seen * 1000).toLocaleTimeString() : '—';
+          const severityUpper = (inc.severity || 'LOW').toUpperCase();
+          const sevClass = severityUpper === 'CRITICAL' ? 'sev-critical' : (severityUpper === 'HIGH' ? 'sev-high' : (severityUpper === 'MEDIUM' ? 'sev-medium' : 'sev-low'));
+          const sevLabel = severityUpper === 'CRITICAL' ? 'Crítica' : (severityUpper === 'HIGH' ? 'Alta' : (severityUpper === 'MEDIUM' ? 'Media' : (severityUpper === 'LOW' ? 'Baja' : 'Info')));
+          const statusUpper = (inc.status || 'OPEN').toUpperCase();
+          const statusClass = statusUpper === 'OPEN' ? 'status-open' : (statusUpper === 'IN_PROGRESS' ? 'status-in-progress' : 'status-resolved');
           const isSelected = currentIncidentId === inc.id ? 'class="selected"' : '';
           
           return `
             <tr onclick="selectIncident(${inc.id}, this)" ${isSelected}>
-              <td><span style="color:var(--green);font-weight:700;">#${inc.id}</span></td>
-              <td style="font-weight:600;color:var(--white);">${escapeHtml(inc.threat || inc.description.substring(0, 30))}</td>
-              <td><span style="color:var(--cyan);">${escapeHtml(inc.actor)}</span></td>
+              <td><span style="color:var(--green);font-weight:700;">${escapeHtml(inc.ticket_id || ('#ID-' + inc.id))}</span></td>
+              <td style="font-weight:600;color:var(--white);">${escapeHtml(inc.title || inc.threat || inc.description.substring(0, 30))}</td>
+              <td><span style="color:var(--cyan);">${escapeHtml(inc.source_ip || inc.actor || '—')}</span></td>
+              <td><span style="color:var(--text);">${escapeHtml(inc.aws_user || inc.responsible || '—')}</span></td>
+              <td><span style="color:var(--muted); font-size:11px;">${escapeHtml(inc.aws_service || '—')}</span></td>
+              <td><span style="color:var(--amber); font-weight:bold;">${escapeHtml(inc.mitre_attack || '—')}</span></td>
               <td><span class="severity-badge ${sevClass}">${sevLabel}</span></td>
-              <td><span class="status-badge ${statusClass}">● ${escapeHtml(inc.status)}</span></td>
-              <td style="color:var(--muted);">${dateStr}</td>
+              <td><span style="color:var(--red); font-weight:700; text-shadow:0 0 6px rgba(255,0,0,0.3);">${inc.risk_score}</span></td>
+              <td><span class="status-badge ${statusClass}">● ${statusUpper}</span></td>
+              <td style="color:var(--muted); font-size:11px;">${dateStr}</td>
             </tr>
           `;
         }).join('');
@@ -1365,13 +1503,13 @@
         const inc = await r_inc.json();
 
         // Populate sidebar
-        document.getElementById('detail-id').textContent = '#' + inc.id;
-        document.getElementById('detail-priority').textContent = inc.priority === 5 ? 'P5 - Crítica' : (inc.priority === 4 ? 'P4 - Alta' : 'P3 - Media');
-        document.getElementById('detail-actor').textContent = inc.actor;
-        document.getElementById('detail-responsible').textContent = inc.responsible;
-        document.getElementById('detail-status').className = 'status-badge ' + (inc.status === 'open' ? 'status-open' : (inc.status === 'in_progress' ? 'status-in-progress' : 'status-resolved'));
-        document.getElementById('detail-status').textContent = '● ' + inc.status;
-        document.getElementById('detail-desc').textContent = inc.description;
+        document.getElementById('detail-id').textContent = inc.ticket_id || ('#' + inc.id);
+        document.getElementById('detail-priority').textContent = 'Score: ' + inc.risk_score + ' / 100 (' + (inc.severity || 'LOW') + ')';
+        document.getElementById('detail-actor').textContent = (inc.source_ip || inc.actor) + ' [' + (inc.aws_user || inc.responsible) + ']';
+        document.getElementById('detail-responsible').textContent = inc.aws_service || 'AWS';
+        document.getElementById('detail-status').className = 'status-badge ' + ((inc.status || 'OPEN').toUpperCase() === 'OPEN' ? 'status-open' : ((inc.status || 'OPEN').toUpperCase() === 'IN_PROGRESS' ? 'status-in-progress' : 'status-resolved'));
+        document.getElementById('detail-status').textContent = '● ' + (inc.status || 'OPEN').toUpperCase();
+        document.getElementById('detail-desc').innerHTML = `<strong>${escapeHtml(inc.title || inc.threat)}</strong><br>${escapeHtml(inc.description)}<br><br><strong>MITRE Technique:</strong> <span style="color:var(--amber);">${escapeHtml(inc.mitre_attack || '—')}</span>`;
 
         // Fetch evidence
         const r_evd = await fetch(API_BASE + '/api/v1/incidents/' + id + '/evidence');
@@ -1467,11 +1605,16 @@
 
         consoleEl.innerHTML = events.map(ev => {
           const dateStr = new Date(ev.event_time * 1000).toLocaleTimeString();
+          const isGd = ev.event_source === 'guardduty.amazonaws.com' || ev.event_source === 'aws.guardduty';
+          const sourceColor = isGd ? 'color: var(--amber); font-weight: bold;' : '';
+          const eventColor = isGd ? 'color: var(--red); text-shadow: 0 0 5px rgba(255,34,85,0.3);' : '';
+          const gdPrefix = isGd ? `<span style="color: var(--red); font-weight: bold; margin-right: 5px;">[GUARDDUTY]</span>` : '';
           return `
-            <div class="log-entry">
+            <div class="log-entry" style="${isGd ? 'background: rgba(255, 34, 85, 0.04); border-left: 2px solid var(--red); padding-left: 5px; margin-bottom: 2px;' : ''}">
               <span class="log-time">[${dateStr}]</span> 
-              <span class="log-source">${escapeHtml(ev.event_source)}</span> 
-              <span class="log-event">${escapeHtml(ev.event_name)}</span> 
+              ${gdPrefix}
+              <span class="log-source" style="${sourceColor}">${escapeHtml(ev.event_source)}</span> 
+              <span class="log-event" style="${eventColor}">${escapeHtml(ev.event_name)}</span> 
               <span>de</span> 
               <span class="log-ip">${escapeHtml(ev.source_ip_address)}</span> 
               <span style="color:var(--muted); font-size:10px; margin-left: 10px;">ID: ${escapeHtml(ev.event_id)}</span>
@@ -1609,14 +1752,134 @@
       return String(string).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    let ws;
+    function connectWebSocket() {
+      try {
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        let cleanBase = API_BASE;
+        let wsUrl = "";
+        if (cleanBase.startsWith('/')) {
+          cleanBase = window.location.host;
+          wsUrl = wsProto + '//' + cleanBase + '/api/v1/soc/ws';
+        } else {
+          wsUrl = cleanBase.replace(/^http/, 'ws') + '/api/v1/soc/ws';
+        }
+
+        log("Intentando conectar WebSocket: " + wsUrl);
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+          log("WebSocket conectado con éxito.");
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === 'incident_alert') {
+              log(`[ALERTA SOC WS] Nuevo incidente creado: ${msg.title} [${msg.ticket_id}] (${msg.severity})`);
+              
+              // Trigger visual flash
+              document.body.classList.add('flash-alert');
+              setTimeout(() => document.body.classList.remove('flash-alert'), 1500);
+              
+              // Show toast
+              showNotificationToast(msg);
+              
+              // Refresh counts and lists
+              fetchIncidents();
+              fetchEventsCount();
+              if (document.getElementById('tab-ingest').classList.contains('active')) {
+                fetchIngestedEvents();
+              }
+            }
+          } catch (err) {
+            console.error("Error parsing WebSocket message:", err);
+          }
+        };
+
+        ws.onclose = () => {
+          log("WebSocket cerrado. Reintentando conexion en 5 segundos...");
+          setTimeout(connectWebSocket, 5000);
+        };
+        
+        ws.onerror = (err) => {
+          console.error("WebSocket error:", err);
+        };
+      } catch (err) {
+        console.error("Failed to setup WebSocket:", err);
+      }
+    }
+
+    function showNotificationToast(msg) {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      
+      const toast = document.createElement('div');
+      toast.className = 'toast-alert';
+      toast.style.cssText = `
+        background: rgba(7, 14, 9, 0.95);
+        border: 1px solid var(--border2);
+        color: var(--text);
+        padding: 15px;
+        border-radius: 4px;
+        min-width: 320px;
+        max-width: 400px;
+        box-shadow: 0 0 15px rgba(0, 255, 102, 0.2);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        font-family: var(--font-mono);
+        animation: toast-in 0.3s ease-out;
+      `;
+      
+      const sev = (msg.severity || 'LOW').toUpperCase();
+      let borderColor = 'var(--border2)';
+      let glowColor = 'rgba(0, 255, 102, 0.2)';
+      if (sev === 'CRITICAL') {
+        borderColor = 'var(--red)';
+        glowColor = 'rgba(255, 34, 85, 0.4)';
+      } else if (sev === 'HIGH') {
+        borderColor = 'var(--amber)';
+        glowColor = 'rgba(255, 170, 0, 0.3)';
+      } else if (sev === 'MEDIUM') {
+        borderColor = 'var(--cyan)';
+        glowColor = 'rgba(0, 243, 255, 0.3)';
+      }
+      toast.style.borderColor = borderColor;
+      toast.style.boxShadow = `0 0 15px ${glowColor}`;
+
+      toast.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom: 1px solid ${borderColor}; padding-bottom: 5px; margin-bottom: 5px;">
+          <span style="font-weight:bold; color:var(--white);">${escapeHtml(msg.ticket_id)}</span>
+          <span class="severity-badge ${sev === 'CRITICAL' ? 'sev-critical' : (sev === 'HIGH' ? 'sev-high' : (sev === 'MEDIUM' ? 'sev-medium' : 'sev-low'))}" style="font-size:9px; padding: 1px 5px;">${escapeHtml(msg.severity)}</span>
+        </div>
+        <div style="font-weight:bold; color:var(--white); font-size:12px;">${escapeHtml(msg.title)}</div>
+        <div style="font-size:11px; color:var(--muted); line-height:1.3; margin-top:2px;">${escapeHtml(msg.description)}</div>
+        <div style="display:flex; justify-content:space-between; font-size:10px; margin-top:6px; color:var(--cyan); border-top: 1px dashed rgba(0, 255, 102, 0.1); padding-top:4px;">
+          <span>IP: ${escapeHtml(msg.source_ip)}</span>
+          <span>MITRE: ${escapeHtml(msg.mitre_attack || '—')}</span>
+        </div>
+      `;
+      
+      container.appendChild(toast);
+      
+      setTimeout(() => {
+        toast.style.animation = 'toast-out 0.5s ease-in forwards';
+        toast.addEventListener('animationend', () => toast.remove());
+      }, 8000);
+    }
+
     // Startup
     window.onload = function() {
       checkBackend();
       fetchIncidents();
+      fetchEventsCount();
+      connectWebSocket();
       
       // Set interval to poll backend every 3 seconds for live dashboard experience
       autoRefreshInterval = setInterval(() => {
         checkBackend();
+        fetchEventsCount();
         if (document.getElementById('tab-incidents').classList.contains('active')) {
           fetchIncidents();
         } else if (document.getElementById('tab-ingest').classList.contains('active')) {

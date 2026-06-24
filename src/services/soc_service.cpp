@@ -1,11 +1,15 @@
 #include "soc_service.h"
 #include "security_service.h"
+#include "detection_engine.h"
+#include "correlation_engine.h"
+#include "controllers/soc_ws_controller.h"
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <set>
 
 static std::time_t parse_event_time(const nlohmann::json &root) {
   if (!root.contains("eventTime"))
@@ -127,14 +131,17 @@ int SocService::ingest_event(const nlohmann::json &raw_event_json) {
   ev.response_elements =
       root.contains("responseElements") ? root["responseElements"].dump() : "{}";
 
+  ev.risk_score = raw_event_json.value("riskScore", root.value("riskScore", raw_event_json.value("risk_score", root.value("risk_score", 0))));
+  ev.severity = raw_event_json.value("severity", root.value("severity", ""));
+
   ev.raw_event = raw_event_json.dump();
   ev.processed = 0;
 
   int id = db_.storage().insert(ev);
   ev.id = id;
 
-  spdlog::info("Ingested AWS event: {} from {}", ev.event_name,
-               ev.source_ip_address);
+  spdlog::info("Ingested AWS event: {} (Risk: {}, Severity: {}) from {}", 
+               ev.event_name, ev.risk_score, ev.severity, ev.source_ip_address);
 
   // Run the correlation engine!
   run_correlation(ev);
@@ -213,6 +220,100 @@ void SocService::mark_notifications_read() {
 }
 
 void SocService::run_correlation(const AwsEvent &new_event) {
+  // 1. Auto-consume GuardDuty findings
+  if (new_event.event_source == "guardduty.amazonaws.com" || new_event.event_source == "aws.guardduty") {
+      std::string ev_name = new_event.event_name;
+      bool is_guardduty_target = false;
+      if (ev_name.rfind("UnauthorizedAccess", 0) == 0 || ev_name.find("UnauthorizedAccess") != std::string::npos ||
+          ev_name.rfind("CredentialAccess", 0) == 0 || ev_name.find("CredentialAccess") != std::string::npos ||
+          ev_name.rfind("Discovery", 0) == 0 || ev_name.find("Discovery") != std::string::npos ||
+          ev_name.rfind("Exfiltration", 0) == 0 || ev_name.find("Exfiltration") != std::string::npos) {
+          is_guardduty_target = true;
+      }
+
+      if (is_guardduty_target) {
+          using namespace sqlite_orm;
+          auto now = std::time(nullptr);
+          std::string gd_title = "GuardDuty Finding: " + ev_name;
+          auto recent_incidents = db_.storage().get_all<Incident>(
+              where(c(&Incident::title) == gd_title &&
+                    c(&Incident::source_ip) == new_event.source_ip_address &&
+                    c(&Incident::first_seen) >= (now - 10)));
+          if (recent_incidents.empty()) {
+              std::string desc = "Alerta automatica de GuardDuty: " + ev_name + 
+                                 ". Detalles de la telemetria: " + new_event.request_parameters;
+              std::string gd_sev = new_event.severity.empty() ? "HIGH" : new_event.severity;
+              int gd_risk = new_event.risk_score > 0 ? new_event.risk_score : 75;
+              
+              generate_incident(gd_title, gd_sev, ev_name,
+                                new_event.source_ip_address, desc,
+                                {new_event});
+          }
+      }
+  }
+
+  // 2. Case 3: Capital One Style Attack Chain detection
+  if (new_event.event_name == "GetObject") {
+      auto identity = CorrelationEngine::parse_identity(new_event.user_identity);
+      if (!identity.role_name.empty() && 
+          is_temporary_credentials(new_event.user_identity) && 
+          is_external_ip(new_event.source_ip_address)) {
+          
+          auto recent = CorrelationEngine::find_correlated_events(
+              db_,
+              new_event,
+              120, // 2 minutes window
+              true, true, true, true
+          );
+
+          bool has_assume_role = false;
+          bool has_list_buckets = false;
+          int get_object_count = 0;
+          bool has_sensitive_access = false;
+          std::vector<AwsEvent> c1_triggering_events;
+
+          for (const auto &ev : recent) {
+              if (ev.event_name == "AssumeRole") {
+                  has_assume_role = true;
+                  c1_triggering_events.push_back(ev);
+              } else if (ev.event_name == "ListBuckets") {
+                  has_list_buckets = true;
+                  c1_triggering_events.push_back(ev);
+              } else if (ev.event_name == "GetObject") {
+                  get_object_count++;
+                  c1_triggering_events.push_back(ev);
+                  
+                  try {
+                      auto req = nlohmann::json::parse(ev.request_parameters);
+                      std::string bucket_name = req.value("bucketName", "");
+                      if (bucket_name == "capital-one-sensitive-data" || 
+                          bucket_name.find("sensitive") != std::string::npos) {
+                          has_sensitive_access = true;
+                      }
+                  } catch (...) {}
+              }
+          }
+
+          if (has_assume_role && has_list_buckets && get_object_count >= 3 && has_sensitive_access) {
+              using namespace sqlite_orm;
+              auto now = std::time(nullptr);
+              std::string c1_title = "Potential Capital One Style Attack Chain";
+              auto recent_incidents = db_.storage().get_all<Incident>(
+                  where(c(&Incident::title) == c1_title &&
+                        c(&Incident::source_ip) == new_event.source_ip_address &&
+                        c(&Incident::first_seen) >= (now - 10)));
+              if (recent_incidents.empty()) {
+                  std::string desc = "Detectada cadena de ataque tipo Capital One. "
+                                     "Actor externo utilizo credenciales temporales de la instancia (" + 
+                                     identity.role_name + ") para enumerar buckets y descargar masivamente datos sensibles.";
+                  generate_incident(c1_title, "CRITICAL", c1_title,
+                                    new_event.source_ip_address, desc,
+                                    c1_triggering_events);
+              }
+          }
+      }
+  }
+
   auto rules = db_.storage().get_all<CorrelationRule>(
       sqlite_orm::where(sqlite_orm::c(&CorrelationRule::active) == 1));
 
@@ -227,13 +328,13 @@ void SocService::run_correlation(const AwsEvent &new_event) {
       if (type == "sequence") {
         matches = check_sequence_rule(new_event, rule, cond);
         if (matches) {
-          // fetch recent sequence events as evidence
           auto req_events = cond["events"].get<std::vector<std::string>>();
-          using namespace sqlite_orm;
-          auto recent = db_.storage().get_all<AwsEvent>(
-              where(c(&AwsEvent::source_ip_address) == new_event.source_ip_address &&
-                    c(&AwsEvent::event_time) >= (new_event.event_time - rule.time_window)),
-              order_by(&AwsEvent::event_time).asc());
+          auto recent = CorrelationEngine::find_correlated_events(
+              db_,
+              new_event,
+              rule.time_window,
+              true, true, true, true
+          );
           size_t req_idx = 0;
           for (const auto &ev : recent) {
             if (req_idx < req_events.size() && ev.event_name == req_events[req_idx]) {
@@ -250,15 +351,18 @@ void SocService::run_correlation(const AwsEvent &new_event) {
       } else if (type == "threshold") {
         matches = check_threshold_rule(new_event, rule, cond);
         if (matches) {
-          // get the recent matching events as evidence
           std::string target_event = cond.value("event_name", "");
-          using namespace sqlite_orm;
-          auto recent = db_.storage().get_all<AwsEvent>(
-              where(c(&AwsEvent::event_name) == target_event &&
-                    c(&AwsEvent::source_ip_address) == new_event.source_ip_address &&
-                    c(&AwsEvent::event_time) >= (new_event.event_time - rule.time_window)),
-              order_by(&AwsEvent::event_time).desc());
-          triggering_events = recent;
+          auto recent = CorrelationEngine::find_correlated_events(
+              db_,
+              new_event,
+              rule.time_window,
+              true, true, true, true
+          );
+          for (const auto &ev : recent) {
+            if (ev.event_name == target_event) {
+              triggering_events.push_back(ev);
+            }
+          }
         }
       } else if (type == "any_of") {
         matches = check_any_of_rule(new_event, rule, cond);
@@ -272,9 +376,9 @@ void SocService::run_correlation(const AwsEvent &new_event) {
         using namespace sqlite_orm;
         auto now = std::time(nullptr);
         auto recent_incidents = db_.storage().get_all<Incident>(
-            where(c(&Incident::threat) == rule.name &&
-                  c(&Incident::actor) == new_event.source_ip_address &&
-                  c(&Incident::created_at) >= (now - 10)));
+            where(c(&Incident::title) == rule.name &&
+                  c(&Incident::source_ip) == new_event.source_ip_address &&
+                  c(&Incident::first_seen) >= (now - 10)));
         if (recent_incidents.empty()) {
           std::string desc = rule.description + " detectado desde IP: " +
                              new_event.source_ip_address + ". Evento detonador: " + new_event.event_name;
@@ -308,11 +412,12 @@ bool SocService::check_sequence_rule(const AwsEvent &new_event,
     return false;
   }
 
-  using namespace sqlite_orm;
-  auto recent = db_.storage().get_all<AwsEvent>(
-      where(c(&AwsEvent::source_ip_address) == new_event.source_ip_address &&
-            c(&AwsEvent::event_time) >= (new_event.event_time - rule.time_window)),
-      order_by(&AwsEvent::event_time).asc());
+  auto recent = CorrelationEngine::find_correlated_events(
+      db_,
+      new_event,
+      rule.time_window,
+      true, true, true, true
+  );
 
   size_t req_idx = 0;
   for (const auto &ev : recent) {
@@ -398,12 +503,19 @@ bool SocService::check_threshold_rule(const AwsEvent &new_event,
   }
 
   int limit = cond.value("limit", 5);
-  using namespace sqlite_orm;
-  auto count = db_.storage().count<AwsEvent>(
-      where(c(&AwsEvent::event_name) == target_event &&
-            c(&AwsEvent::source_ip_address) == new_event.source_ip_address &&
-            c(&AwsEvent::event_time) >= (new_event.event_time - rule.time_window)));
+  auto recent = CorrelationEngine::find_correlated_events(
+      db_,
+      new_event,
+      rule.time_window,
+      true, true, true, true
+  );
 
+  int count = 0;
+  for (const auto &ev : recent) {
+    if (ev.event_name == target_event) {
+      count++;
+    }
+  }
   return count >= limit;
 }
 
@@ -424,27 +536,97 @@ void SocService::generate_incident(const std::string &title,
                                    const std::string &description,
                                    const std::vector<AwsEvent> &triggering_events) {
   Incident inc;
+  inc.title = title;
   inc.description = description;
-  inc.actor = actor;
-  inc.threat = threat_type;
-  inc.responsible = "security_team";
-  inc.status = "open";
+  inc.status = "OPEN";
+  inc.source_ip = actor;
+  
+  // Calculate Risk Score
+  int base_score = 0;
+  std::string mitre_attack = "";
+  if (title == "Possible IAM Credential Compromise") {
+      mitre_attack = "TA0006, TA0007";
+  } else if (title == "Potential S3 Data Exfiltration") {
+      mitre_attack = "TA0010";
+  } else if (title == "Potential Capital One Style Attack Chain") {
+      mitre_attack = "TA0001, TA0006, TA0007, TA0010";
+  } else if (title.rfind("GuardDuty Finding:", 0) == 0) {
+      if (title.find("UnauthorizedAccess") != std::string::npos) mitre_attack = "TA0001";
+      else if (title.find("CredentialAccess") != std::string::npos) mitre_attack = "TA0006";
+      else if (title.find("Discovery") != std::string::npos) mitre_attack = "TA0007";
+      else if (title.find("Exfiltration") != std::string::npos) mitre_attack = "TA0010";
+  }
 
-  int priority = 1; // info
-  if (severity == "Critical")
-    priority = 5;
-  else if (severity == "High")
-    priority = 4;
-  else if (severity == "Medium")
-    priority = 3;
-  else if (severity == "Low")
-    priority = 2;
-
-  inc.priority = priority;
-  inc.created_at = std::time(nullptr);
-  inc.updated_at = inc.created_at;
-
+  std::string aws_service = "AWS";
+  std::string aws_user = "Unknown";
+  std::time_t first_seen = 0;
+  std::time_t last_seen = 0;
+  
+  std::set<std::string> unique_events;
+  for (const auto &ev : triggering_events) {
+      unique_events.insert(ev.event_name);
+      int score = DetectionEngine::get_base_risk_score(ev.event_name);
+      if (score > base_score) {
+          base_score = score;
+      }
+      if (mitre_attack.empty()) {
+          mitre_attack = DetectionEngine::map_mitre(ev.event_name);
+      }
+      aws_service = ev.event_source;
+      
+      auto identity = CorrelationEngine::parse_identity(ev.user_identity);
+      if (!identity.user_name.empty()) {
+          aws_user = identity.user_name;
+      } else if (!identity.role_name.empty()) {
+          aws_user = identity.role_name;
+      }
+      
+      if (first_seen == 0 || ev.event_time < first_seen) {
+          first_seen = ev.event_time;
+      }
+      if (ev.event_time > last_seen) {
+          last_seen = ev.event_time;
+      }
+  }
+  
+  if (first_seen == 0) first_seen = std::time(nullptr);
+  if (last_seen == 0) last_seen = std::time(nullptr);
+  
+  int risk_score = base_score;
+  if (triggering_events.size() > 1 || unique_events.size() > 1) {
+      risk_score += 30; // Correlation bonus
+  }
+  if (risk_score > 100) risk_score = 100;
+  if (risk_score < 0) risk_score = 0;
+  
+  inc.risk_score = risk_score;
+  
+  std::string final_severity = DetectionEngine::map_severity(risk_score);
+  std::string norm_sev = severity;
+  std::transform(norm_sev.begin(), norm_sev.end(), norm_sev.begin(), ::toupper);
+  if (norm_sev == "CRITICAL" || final_severity == "CRITICAL") {
+      final_severity = "CRITICAL";
+  } else if (norm_sev == "HIGH" || final_severity == "HIGH") {
+      final_severity = "HIGH";
+  } else if (norm_sev == "MEDIUM" || final_severity == "MEDIUM") {
+      final_severity = "MEDIUM";
+  } else {
+      final_severity = "LOW";
+  }
+  
+  inc.severity = final_severity;
+  inc.aws_service = aws_service;
+  inc.aws_user = aws_user;
+  inc.first_seen = first_seen;
+  inc.last_seen = last_seen;
+  inc.mitre_attack = mitre_attack;
+  inc.ticket_id = ""; // Updated below
+  
   int incident_id = db_.storage().insert(inc);
+  inc.id = incident_id;
+  
+  inc.ticket_id = "TKT-2026-" + std::to_string(10000 + incident_id);
+  db_.storage().update(inc);
 
   // Link evidences
   for (const auto &ev : triggering_events) {
@@ -462,8 +644,9 @@ void SocService::generate_incident(const std::string &title,
   t.incident_id = incident_id;
   t.event_time = std::time(nullptr);
   t.title = "Apertura Automática del Incidente";
-  t.description = "Incidente de severidad " + severity +
-                  " generado automáticamente por regla de correlación: " + title;
+  t.description = "Incidente de severidad " + final_severity + " (" + inc.ticket_id + ") " +
+                  "generado automáticamente por regla de correlación: " + title + 
+                  " (MITRE: " + mitre_attack + ", Risk Score: " + std::to_string(risk_score) + ")";
   t.created_at = std::time(nullptr);
   db_.storage().insert(t);
 
@@ -474,7 +657,7 @@ void SocService::generate_incident(const std::string &title,
   n_int.recipient = "dashboard";
   n_int.subject = "ALERTA SOC: " + title;
   n_int.message = "Se ha generado automáticamente el incidente #" +
-                  std::to_string(incident_id) + " (" + severity + ") debido a: " + description;
+                  std::to_string(incident_id) + " [" + inc.ticket_id + "] (" + final_severity + ") debido a: " + description;
   n_int.status = "sent";
   n_int.created_at = std::time(nullptr);
   db_.storage().insert(n_int);
@@ -484,8 +667,38 @@ void SocService::generate_incident(const std::string &title,
   n_mail.recipient = "soc_analyst@capitalone-lab.local";
   db_.storage().insert(n_mail);
 
-  spdlog::warn("SOC ALERT: Incident #{} created automatically. Severity: {}. Rule: {}",
-               incident_id, severity, title);
+  // Escalamiento por severidad
+  if (final_severity == "HIGH" || final_severity == "CRITICAL") {
+      Notification n_esc = n_int;
+      n_esc.type = "email";
+      n_esc.recipient = "soc_manager@capitalone-lab.local";
+      n_esc.subject = "ALERTA SOC ESCALADA: " + title;
+      db_.storage().insert(n_esc);
+  }
+
+  // Real-time WebSocket Alert broadcast
+  try {
+      nlohmann::json ws_msg = {
+          {"type", "incident_alert"},
+          {"id", incident_id},
+          {"ticket_id", inc.ticket_id},
+          {"title", title},
+          {"description", description},
+          {"severity", final_severity},
+          {"risk_score", risk_score},
+          {"aws_service", aws_service},
+          {"aws_user", aws_user},
+          {"source_ip", actor},
+          {"mitre_attack", mitre_attack},
+          {"first_seen", first_seen}
+      };
+      SocWebSocketController::broadcast_alert(ws_msg.dump());
+  } catch (const std::exception &ex) {
+      spdlog::error("Failed to broadcast WebSocket alert: {}", ex.what());
+  }
+
+  spdlog::warn("SOC ALERT: Incident #{} [{}] created automatically. Severity: {}. Risk Score: {}. MITRE: {}. Rule: {}",
+               incident_id, inc.ticket_id, final_severity, risk_score, mitre_attack, title);
 }
 
 void SocService::trigger_simulation(const std::string &scenario) {

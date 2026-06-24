@@ -21,7 +21,11 @@ inline void load_dotenv(const std::string &path = ".env") {
     if (eq == std::string::npos) continue;
     auto key = line.substr(0, eq);
     auto val = line.substr(eq + 1);
+#ifdef _WIN32
+    _putenv_s(key.c_str(), val.c_str());
+#else
     setenv(key.c_str(), val.c_str(), 0);
+#endif
   }
 }
 

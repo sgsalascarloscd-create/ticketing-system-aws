@@ -16,6 +16,8 @@ struct AwsEvent {
   std::string user_agent;
   std::string raw_event;
   int processed = 0; // 0 = false, 1 = true
+  int risk_score = 0;
+  std::string severity;
 };
 
 struct IndicatorOfCompromise {
@@ -81,7 +83,9 @@ inline auto make_aws_event_table() {
       make_column("source_ip_address", &AwsEvent::source_ip_address),
       make_column("user_agent", &AwsEvent::user_agent),
       make_column("raw_event", &AwsEvent::raw_event),
-      make_column("processed", &AwsEvent::processed));
+      make_column("processed", &AwsEvent::processed),
+      make_column("risk_score", &AwsEvent::risk_score),
+      make_column("severity", &AwsEvent::severity));
 }
 
 inline auto make_ioc_table() {

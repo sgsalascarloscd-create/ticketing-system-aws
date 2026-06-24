@@ -1,0 +1,46 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\tests\test_correlation.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\incident_controller.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\soc_controller.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\soc_ws_controller.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\controllers\swagger_controller.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\correlation_engine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\detection_engine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\incident_service.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\security_service.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\src\services\soc_service.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\tests\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <Natvis Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\vcpkg_installed\x64-windows\share\nlohmann_json\nlohmann_json.natvis" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{75281DD2-51A0-310F-AE43-8B7588377B55}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

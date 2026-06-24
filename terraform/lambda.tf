@@ -5,6 +5,12 @@ data "archive_file" "lambda_zip" {
   output_path = "${path.module}/bootstrap/lambda_function.zip"
 }
 
+# Dead Letter Queue for the SOC Parser Lambda
+resource "aws_sqs_queue" "lambda_dlq" {
+  name                      = "${local.name_prefix}-lambda-dlq"
+  message_retention_seconds = 1209600 # 14 days
+}
+
 # IAM Role for Lambda
 resource "aws_iam_role" "lambda_exec" {
   name = "${local.name_prefix}-lambda-exec-role"
@@ -23,7 +29,7 @@ resource "aws_iam_role" "lambda_exec" {
   })
 }
 
-# IAM Policy to execute Lambda and write CloudWatch logs
+# IAM Policy to execute Lambda, write logs, publish to SQS DLQ, and call AWS SDK query APIs
 resource "aws_iam_role_policy" "lambda_exec_policy" {
   name = "${local.name_prefix}-lambda-exec-policy"
   role = aws_iam_role.lambda_exec.id
@@ -39,6 +45,22 @@ resource "aws_iam_role_policy" "lambda_exec_policy" {
         ]
         Effect   = "Allow"
         Resource = "arn:aws:logs:*:*:*"
+      },
+      {
+        Action = [
+          "sqs:SendMessage"
+        ]
+        Effect   = "Allow"
+        Resource = aws_sqs_queue.lambda_dlq.arn
+      },
+      {
+        Action = [
+          "ec2:DescribeInstances",
+          "s3:GetBucketPolicy",
+          "sts:GetCallerIdentity"
+        ]
+        Effect   = "Allow"
+        Resource = "*"
       }
     ]
   })
@@ -52,7 +74,11 @@ resource "aws_lambda_function" "soc_parser" {
   handler          = "lambda_function.lambda_handler"
   source_code_hash = data.archive_file.lambda_zip.output_base64sha256
   runtime          = "python3.10"
-  timeout          = 10
+  timeout          = 15
+
+  dead_letter_config {
+    target_arn = aws_sqs_queue.lambda_dlq.arn
+  }
 
   environment {
     variables = {

@@ -12,3 +12,5 @@ build/
 *.tfstate.backup
 *.tfstate.*
 .terraform/
+# Terraform values con datos reales (usa terraform.tfvars.example como plantilla)
+terraform.tfvars

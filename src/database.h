@@ -1,3 +1,4 @@
+
 #pragma once
 #include "models/incident.h"
 #include "models/soc_models.h"
@@ -6,6 +7,12 @@
 #include <spdlog/spdlog.h>
 #include <sqlite_orm/sqlite_orm.h>
 #include <vector>
+#include <functional>
+#include <sqlite3.h>
+
+inline void set_db_wal_mode(sqlite3* db) {
+    sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
+}
 
 class Database {
 public:
@@ -20,6 +27,9 @@ public:
             make_ioc_table(), make_correlation_rule_table(),
             make_evidence_table(), make_timeline_table(),
             make_notification_table())} {
+    storage_.on_open = [](sqlite3* db) {
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
+    };
     auto result = storage_.sync_schema();
     for (auto &[table_name, status] : result) {
       switch (status) {

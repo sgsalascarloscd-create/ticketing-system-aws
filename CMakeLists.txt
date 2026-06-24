@@ -13,6 +13,7 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(SqliteOrm CONFIG REQUIRED)
 find_package(Catch2 CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
 
 # Main executable
 file(GLOB_RECURSE SRC_FILES src/*.cpp src/**/*.cpp)
@@ -24,6 +25,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     spdlog::spdlog
     nlohmann_json::nlohmann_json
     sqlite_orm::sqlite_orm
+    OpenSSL::SSL
+    OpenSSL::Crypto
 )
 
 # Enable C++20

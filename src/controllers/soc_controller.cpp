@@ -61,7 +61,11 @@ drogon::HttpResponsePtr SocController::make_response(const nlohmann::json &data,
   resp->setStatusCode(code);
   resp->setBody(data.dump());
   resp->setContentTypeCode(drogon::CT_APPLICATION_JSON);
-  resp->addHeader("Access-Control-Allow-Origin", "*");
+  std::string allowed_origin = "*";
+  if (const char *env_origin = std::getenv("ALLOWED_ORIGIN")) {
+    allowed_origin = env_origin;
+  }
+  resp->addHeader("Access-Control-Allow-Origin", allowed_origin);
   return resp;
 }
 

@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="C:\Users\sgsal\OneDrive\Escritorio\Cibersegurida intento\build_win\CMakeFiles\c21cacbcd2d487f421fd5ade8df5a709\generate.stamp.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{6AF643D5-1121-3A0B-B5FA-37D303D90628}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

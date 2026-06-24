@@ -1,0 +1,8 @@
+{
+	"InstallScripts" : 
+	[
+		"C:/Users/sgsal/OneDrive/Escritorio/Cibersegurida intento/build_win/cmake_install.cmake",
+		"C:/Users/sgsal/OneDrive/Escritorio/Cibersegurida intento/build_win/tests/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
